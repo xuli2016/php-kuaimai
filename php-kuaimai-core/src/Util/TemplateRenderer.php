@@ -26,22 +26,35 @@ class TemplateRenderer
     private static array $fontDirs = [];
     /** @var array<string,string> */
     private static array $fontIndex = [];
+    private static bool $missingFontLogged = false;
+
+    private static function bundledFontDir(): string
+    {
+        return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'fonts';
+    }
 
     private static function getFontDirs(): array
     {
         if (empty(self::$fontDirs)) {
             $home = getenv('HOME') ?: '';
-            $extraDirs = preg_split('/[:;]/', (string)(getenv('KUAIMAI_FONT_DIRS') ?: '')) ?: [];
-            self::$fontDirs = array_values(array_unique(array_filter([
+            $extraRaw = (string)(getenv('KUAIMAI_FONT_DIRS') ?: '');
+            // 保留 Windows 盘符（如 C:\fonts），同时兼容 Linux/macOS 的冒号与 Windows 的分号分隔。
+            $extraDirs = $extraRaw !== '' ? (preg_split('/(?<![A-Za-z]):|;/', $extraRaw) ?: []) : [];
+            self::$fontDirs = array_values(array_unique(array_filter(array_map('trim', [
+                // 用户显式配置的字体目录优先级最高
+                ...$extraDirs,
                 '/System/Library/Fonts',
                 '/System/Library/Fonts/Supplemental',
                 '/Library/Fonts',
                 $home ? $home . '/Library/Fonts' : '',
                 '/usr/share/fonts',
                 '/usr/local/share/fonts',
+                $home ? $home . '/.local/share/fonts' : '',
+                $home ? $home . '/.fonts' : '',
                 'C:/Windows/Fonts',
-                ...$extraDirs,
-            ])));
+                // SDK 内置开源中文字体目录作为兜底，免除环境字体配置并兼容 open_basedir
+                self::bundledFontDir(),
+            ]))));
         }
         return self::$fontDirs;
     }
@@ -69,7 +82,7 @@ class TemplateRenderer
 
         $index = [];
         foreach (self::getFontDirs() as $dir) {
-            if (!is_dir($dir)) {
+            if (!@is_dir($dir)) {
                 continue;
             }
 
@@ -149,7 +162,7 @@ class TemplateRenderer
 
         $fontIndex = self::getFontIndex();
         foreach ($families as $family) {
-            if (file_exists($family)) {
+            if (@is_file($family)) {
                 return self::$fontCache[$key] = $family;
             }
 
@@ -194,7 +207,7 @@ class TemplateRenderer
             'nsimson'       => ['SIMSUN.TTC', 'simsun.ttc', 'Songti.ttc', 'PingFang.ttc', 'wqy-zenhei.ttc', 'wqy-microhei.ttc'],
             'nsimsum'       => ['SIMSUN.TTC', 'simsun.ttc', 'Songti.ttc', 'PingFang.ttc', 'wqy-zenhei.ttc', 'wqy-microhei.ttc'],
             'nsimsun'       => ['SIMSUN.TTC', 'simsun.ttc', 'Songti.ttc', 'PingFang.ttc', 'wqy-zenhei.ttc', 'wqy-microhei.ttc'],
-            'simhei'        => ['SIMHEI.TTF', 'simhei.ttf', 'STHeiti Medium.ttc', 'STHeiti Light.ttc', 'wqy-microhei.ttc', 'wqy-zenhei.ttc'],
+            'simhei'        => ['SIMHEI.TTF', 'simhei.ttf', 'STHeiti Medium.ttc', 'STHeiti Light.ttc', 'wqy-microhei.ttc', 'wqy-zenhei.ttc', 'NotoSansCJK-Regular.ttc', 'NotoSansSC-Regular.ttf', 'SourceHanSansCN-Regular.otf'],
             'dialog'        => ['Arial Unicode.ttf', 'STHeiti Medium.ttc', 'SIMSUN.TTC', 'PingFang.ttc', 'wqy-microhei.ttc', 'wqy-zenhei.ttc'],
             'microsoftyahei'=> ['Microsoft Yahei-1.ttf', 'msyh.ttc', 'PingFang.ttc', 'wqy-microhei.ttc', 'wqy-zenhei.ttc'],
             'microsoft yahei' => ['Microsoft Yahei-1.ttf', 'msyh.ttc', 'PingFang.ttc', 'wqy-microhei.ttc', 'wqy-zenhei.ttc'],
@@ -228,26 +241,57 @@ class TemplateRenderer
         ], self::defaultCandidates()));
     }
 
-    private static function defaultCandidates(): array
+    private static function defaultCjkCandidates(): array
     {
         return [
             'PingFang.ttc',
-            'Arial.ttf',
-            'Arial Unicode.ttf',
-            'Helvetica.ttc',
-            'Helvetica.ttf',
-            'Songti.ttc',
-            'STHeiti Light.ttc',
             'SIMHEI.TTF',
             'simhei.ttf',
+            'STHeiti Medium.ttc',
+            'STHeiti Light.ttc',
+            'Microsoft Yahei-1.ttf',
+            'msyh.ttc',
+            'msyh.ttf',
             'wqy-microhei.ttc',
+            'wqy-microhei.ttf',
             'wqy-zenhei.ttc',
+            'wqy-zenhei.ttf',
             'NotoSansCJK-Regular.ttc',
             'NotoSansCJK-Regular.otf',
             'NotoSansCJKsc-Regular.otf',
             'NotoSansCJKsc-Regular.ttf',
+            'NotoSansSC-Regular.ttf',
+            'NotoSansSC-Regular.otf',
+            'NotoSansCJK-Medium.ttc',
+            'SourceHanSansCN-Regular.otf',
+            'SourceHanSansCN-Normal.otf',
+            'SourceHanSansSC-Regular.otf',
+            'DroidSansFallbackFull.ttf',
+            'DroidSansFallback.ttf',
+            'SIMSUN.TTC',
+            'simsun.ttc',
+            'Songti.ttc',
+            'STSong.ttf',
+            'uming.ttc',
+            'ukai.ttc',
+            'Arial Unicode.ttf',
+        ];
+    }
+
+    private static function defaultLatinCandidates(): array
+    {
+        return [
+            'Arial.ttf',
+            'Helvetica.ttc',
+            'Helvetica.ttf',
             'DejaVuSans.ttf',
         ];
+    }
+
+    private static function defaultCandidates(): array
+    {
+        // 所有中文字体候选优先于纯西文字体，避免已安装或内置 CJK 字体时仍被 Arial/DejaVuSans 截胡。
+        return array_merge(self::defaultCjkCandidates(), self::defaultLatinCandidates());
     }
 
     private static function defaultFont(): ?string
@@ -259,7 +303,54 @@ class TemplateRenderer
                 return $fontIndex[$normalized];
             }
         }
-        return null;
+        return self::bundledFallbackFont();
+    }
+
+    private static function defaultCjkFont(): ?string
+    {
+        $fontIndex = self::getFontIndex();
+        foreach (self::defaultCjkCandidates() as $candidate) {
+            $normalized = self::normalizeFontKey($candidate);
+            if ($normalized !== '' && isset($fontIndex[$normalized])) {
+                return $fontIndex[$normalized];
+            }
+        }
+        return self::bundledFallbackFont();
+    }
+
+    private static function bundledFallbackFont(): ?string
+    {
+        $bundled = self::bundledFontDir() . DIRECTORY_SEPARATOR . 'wqy-microhei.ttc';
+        return @is_file($bundled) ? $bundled : null;
+    }
+
+    private static function containsCjk(string $text): bool
+    {
+        return preg_match('/[\x{2E80}-\x{9FFF}\x{F900}-\x{FAFF}\x{FE30}-\x{FE4F}\x{FF00}-\x{FFEF}]/u', $text) === 1;
+    }
+
+    private static function isLatinOnlyFont(?string $fontPath): bool
+    {
+        if ($fontPath === null) {
+            return false;
+        }
+        $key = self::normalizeFontKey(pathinfo($fontPath, PATHINFO_FILENAME));
+        if (str_contains($key, 'unicode') || str_contains($key, 'cjk') || str_contains($key, 'fallback')) {
+            return false;
+        }
+        return (bool)preg_match(
+            '/^(?:arial|helvetica|dejavusans|dejavuserif|dejavusansmono|times|timesnewroman|courier|couriernew|verdana|tahoma|georgia|trebuchet|calibri|cambria|consola|segoeui|liberation|freesans|freeserif|freemono|ubuntu|roboto|opensans)/i',
+            $key
+        );
+    }
+
+    private static function findFontPathForText(?string $fontFamily, string $content): ?string
+    {
+        $fontPath = self::findFontPath($fontFamily);
+        if ($fontPath !== null && self::containsCjk($content) && self::isLatinOnlyFont($fontPath)) {
+            return self::defaultCjkFont() ?? $fontPath;
+        }
+        return $fontPath;
     }
 
     /** Find a bold face of the resolved font; null means synthetic bold is needed. */
@@ -448,7 +539,7 @@ class TemplateRenderer
         $lineThrough  = (bool)($obj['linethrough'] ?? false);
 
         $content  = self::getContent($obj, $renderData);
-        $fontPath = self::findFontPath($fontFamily);
+        $fontPath = self::findFontPathForText($fontFamily, $content);
         $isBold = self::isBoldFontWeight($fontWeight);
         $boldFontPath = $isBold ? self::findBoldFontPath($fontPath) : null;
         $fontPath = $boldFontPath ?? $fontPath;
@@ -496,7 +587,11 @@ class TemplateRenderer
             } elseif ($hasFont) {
                 self::drawTextLine($img, $drawFontSize, $angle, $x, $y, $black, $fontPath, $line, $boldOffset);
             } else {
-                // GD 内置字体 fallback
+                // GD 内置字体 fallback（仅支持 ISO-8859-1，含中文时记录告警）
+                if (!self::$missingFontLogged && preg_match('/[^\x00-\x7F]/', $line) === 1) {
+                    self::$missingFontLogged = true;
+                    error_log('[Kuaimai TemplateRenderer][font] 未找到可用中文字体，GD 内置字体不支持中文可能导致乱码，请检查 resources/fonts/wqy-microhei.ttc 或配置 KUAIMAI_FONT_DIRS');
+                }
                 for ($offset = 0; $offset <= $boldOffset; $offset++) {
                     imagestring($img, 5, (int)$left + $offset, $y - $fontSize, $line, $black);
                 }
@@ -638,7 +733,7 @@ class TemplateRenderer
         $lines = [];
         foreach (explode("\n", $text) as $para) {
             $cur = '';
-            foreach (mb_str_split($para) as $ch) {
+            foreach (mb_str_split($para, 1, 'UTF-8') as $ch) {
                 $test = $cur . $ch;
                 $bbox = imagettfbbox($fontSize, 0, $fontPath, $test);
                 $textWidth = abs($bbox[4] - $bbox[0])
@@ -772,7 +867,7 @@ class TemplateRenderer
         $type    = $bcMap[$bcType] ?? BarcodeGeneratorPNG::TYPE_CODE_128;
         $textPos = $obj['barcodeTextPosition'] ?? 'none';
         $fontSize = max((int)round(8 * $dotScale), (int)round((float)($obj['fontSize'] ?? 12) * $rate));
-        $fontPath = self::findFontPath($obj['fontFamily'] ?? null);
+        $fontPath = self::findFontPathForText($obj['fontFamily'] ?? null, $content);
         $labelHeight = self::barcodeLabelHeight($content, $textPos, $fontPath, $fontSize, $dotScale);
         $barcodeHeight = max(1, $h - $labelHeight);
 
@@ -1091,12 +1186,59 @@ class TemplateRenderer
         imagesetthickness($img, $strokeWidth);
         if ($oval) {
             if ($fill === 'black') imagefilledellipse($img, $cx, $cy, (int)$width, (int)$height, $black);
-            else                   imageellipse($img, $cx, $cy, (int)$width, (int)$height, $black);
+            else                   self::drawEllipseOutline($img, $cx, $cy, (int)$width, (int)$height, $strokeWidth, $black);
         } else {
             if ($fill === 'black') imagefilledrectangle($img, $x1, $y1, $x2, $y2, $black);
             else                   imagerectangle($img, $x1, $y1, $x2, $y2, $black);
         }
         imagesetthickness($img, 1);
+    }
+
+    /**
+     * PHP GD 的 imageellipse() 会忽略 imagesetthickness()，线宽 > 1 时通过透明镂空层绘制描边，
+     * 避免覆盖椭圆内部已渲染内容，并确保 203/300 DPI 下描边粗细准确。
+     */
+    private static function drawEllipseOutline(
+        \GdImage $img,
+        int $cx,
+        int $cy,
+        int $width,
+        int $height,
+        int $strokeWidth,
+        int $color
+    ): void {
+        if ($width <= 0 || $height <= 0) {
+            return;
+        }
+        if ($strokeWidth <= 1) {
+            imageellipse($img, $cx, $cy, $width, $height, $color);
+            return;
+        }
+
+        $outerW = $width + $strokeWidth - 1;
+        $outerH = $height + $strokeWidth - 1;
+        $innerW = $width - $strokeWidth - 1;
+        $innerH = $height - $strokeWidth - 1;
+
+        $layerW = $outerW + 4;
+        $layerH = $outerH + 4;
+        $layer = imagecreatetruecolor($layerW, $layerH);
+        imagealphablending($layer, false);
+        imagesavealpha($layer, true);
+        $transparent = imagecolorallocatealpha($layer, 255, 255, 255, 127);
+        imagefill($layer, 0, 0, $transparent);
+
+        $rgb = imagecolorsforindex($img, $color);
+        $strokeColor = imagecolorallocate($layer, $rgb['red'], $rgb['green'], $rgb['blue']);
+        $lcx = intdiv($layerW, 2);
+        $lcy = intdiv($layerH, 2);
+        imagefilledellipse($layer, $lcx, $lcy, $outerW, $outerH, $strokeColor);
+        if ($innerW > 0 && $innerH > 0) {
+            imagefilledellipse($layer, $lcx, $lcy, $innerW, $innerH, $transparent);
+        }
+
+        imagealphablending($img, true);
+        imagecopy($img, $layer, $cx - $lcx, $cy - $lcy, 0, 0, $layerW, $layerH);
     }
 
     // -------------------------------------------------------------------------
@@ -1137,12 +1279,17 @@ class TemplateRenderer
         $canvasW = max(1, (int)round($widthMm * $dotsPerMm));
         $canvasH = max(1, (int)round($heightMm * $dotsPerMm));
 
-        // rate 计算（对应 Java viewportTransform）
-        $viewport   = self::parseJsonArray($templateInfo['viewportTransform'] ?? []);
-        $canvasZoom = (float)($viewport[0] ?? 1.0);
-        $templateW  = (float)($templateInfo['width'] ?? $canvasW);
-        $realW      = $canvasZoom > 0 ? $templateW / $canvasZoom : $templateW;
-        $rate       = $realW > 0 ? ($widthMm * $dotsPerMm) / $realW : $dotScale;
+        // rate 计算（对应 Java viewportTransform）。模板画布默认按 203dpi（8 dots/mm）基准定义。
+        $viewport         = self::parseJsonArray($templateInfo['viewportTransform'] ?? []);
+        $canvasZoom       = (float)($viewport[0] ?? 1.0);
+        $defaultTemplateW = $widthMm * 8.0;
+        $templateW        = array_key_exists('width', $templateInfo)
+            && $templateInfo['width'] !== null
+            && $templateInfo['width'] !== ''
+            ? (float)$templateInfo['width']
+            : $defaultTemplateW;
+        $realW            = $canvasZoom > 0 ? $templateW / $canvasZoom : $templateW;
+        $rate             = $realW > 0 ? ($widthMm * $dotsPerMm) / $realW : $dotScale;
 
         // Java: TYPE_3BYTE_BGR, 白色背景
         $img   = imagecreatetruecolor($canvasW, $canvasH);

@@ -48,7 +48,7 @@ class KuaimaiClient
     private string $appId;
     private string $appSecret;
 
-    private function __construct(string $appId, string $appSecret)
+    protected function __construct(string $appId, string $appSecret)
     {
         $this->appId     = $appId;
         $this->appSecret = $appSecret;
@@ -388,7 +388,7 @@ class KuaimaiClient
     }
 
     /** Internal: send instruction bytes to print/imageWrite (used by image-based printing) */
-    private function tsplImageWrite(TsplInstructRequest $req): ResponseEnvelope
+    protected function tsplImageWrite(TsplInstructRequest $req): ResponseEnvelope
     {
         if (StringUtils::isBlank($req->sn)) {
             return ResponseEnvelope::error('sn入参为空');
@@ -479,9 +479,18 @@ class KuaimaiClient
         $items = $renderDataResponse->data;
 
         $printTimes = $this->normalizePrintTimes($req->printTimes);
-        $allBytes   = '';
-        $responses  = [];
+        $rawTagConfig = $templateData['tagConfig'] ?? [];
+        $tagConfig = is_array($rawTagConfig)
+            ? $rawTagConfig
+            : (json_decode((string)$rawTagConfig, true) ?: []);
+        $baseWidthMm    = (float)($tagConfig['width']  ?? 75);
+        $baseHeightMm   = (float)($tagConfig['height'] ?? 100);
+        $printDirection = (float)($tagConfig['printDirection'] ?? 0);
 
+        $allBytes = '';
+        $chunks   = [];
+
+        // 先完成全部本地渲染与 300KB 校验再下发，避免批量打印出现前几张已下发后几张才报错。
         foreach ($items as $index => $renderData) {
             try {
                 $img = $dpi === self::DPI_300
@@ -492,47 +501,68 @@ class KuaimaiClient
                 return ResponseEnvelope::error('模板本地渲染失败: ' . $e->getMessage());
             }
 
-            // 取标签尺寸（mm）
-            $tagConfig = json_decode($templateData['tagConfig'] ?? '{}', true) ?: [];
-            $widthMm   = (float)($tagConfig['width']  ?? 75);
-            $heightMm  = (float)($tagConfig['height'] ?? 100);
-            $printDirection = (float)($tagConfig['printDirection'] ?? 0);
+            $widthMm  = $baseWidthMm;
+            $heightMm = $baseHeightMm;
             if ($dpi === self::DPI_300 && in_array($printDirection, [90.0, 270.0], true)) {
                 [$widthMm, $heightMm] = [$heightMm, $widthMm];
+            }
+
+            if ($dpi === self::DPI_300 && HexUtils::calculateImageSizeInKB($img) > 300) {
+                return ResponseEnvelope::error('图片大小不能超过300KB');
             }
 
             // 生成 TSPL 指令
             $chunk  = TsplUtil::crtiSize($widthMm, $heightMm);
             $chunk .= TsplUtil::crtiClear();
-
-            if ($dpi === self::DPI_300 && HexUtils::calculateImageSizeInKB($img) > 300) {
-                return ResponseEnvelope::error('图片大小不能超过300KB');
-            }
             foreach (HexUtils::tsplBitmapBytes($img, 0, 0, 3) as $bitmapChunk) {
                 $chunk .= $bitmapChunk;
             }
             $chunk .= TsplUtil::crtiPrint(1, $printTimes);
 
             if ($dpi === self::DPI_300) {
-                $tsplReq            = new TsplInstructRequest();
-                $tsplReq->sn        = $req->sn;
-                $tsplReq->instructs = base64_encode($chunk);
-                $tsplReq->prereq    = 'FFFF01';
-                $tsplReq->extra     = '0';
-                $response = $this->tsplImageWrite($tsplReq);
-                if (!$response->status) {
-                    return $response;
-                }
-                $responses[] = $response->toArray();
+                $chunks[] = $chunk;
             } else {
                 $allBytes .= $chunk;
             }
         }
 
         if ($dpi === self::DPI_300) {
-            $response = new ResponseEnvelope();
-            $response->status = true;
-            $response->data = $responses;
+            // 单张打印直接透传服务端 ResponseEnvelope，保持与 203dpi 返回结构完全一致。
+            if (count($chunks) === 1) {
+                $tsplReq            = new TsplInstructRequest();
+                $tsplReq->sn        = $req->sn;
+                $tsplReq->instructs = base64_encode($chunks[0]);
+                $tsplReq->prereq    = 'FFFF01';
+                $tsplReq->extra     = '0';
+                return $this->tsplImageWrite($tsplReq);
+            }
+
+            $responses   = [];
+            $lastSuccess = null;
+            foreach ($chunks as $chunk) {
+                $tsplReq            = new TsplInstructRequest();
+                $tsplReq->sn        = $req->sn;
+                $tsplReq->instructs = base64_encode($chunk);
+                $tsplReq->prereq    = 'FFFF01';
+                $tsplReq->extra     = '0';
+                $response = $this->tsplImageWrite($tsplReq);
+                $responses[] = $response->toArray();
+                if (!$response->status) {
+                    $failed          = new ResponseEnvelope();
+                    $failed->status  = false;
+                    $failed->code    = $response->code;
+                    $failed->message = $response->message;
+                    $failed->data    = $responses;
+                    return $failed;
+                }
+                $lastSuccess = $response;
+            }
+
+            $response          = new ResponseEnvelope();
+            $response->status  = true;
+            $response->code    = $lastSuccess?->code;
+            $response->message = $lastSuccess?->message;
+            $response->data    = $responses;
             return $response;
         }
 
@@ -781,7 +811,7 @@ class KuaimaiClient
             return ResponseEnvelope::error($e->getMessage());
         }
         try {
-            $img = PdfUtils::convertPdfToImage($req->filePath, $dpi);
+            $img = PdfUtils::convertPdfToImage($req->filePath, $this->resolvePdfRenderDpi($dpi));
             $tsplReq              = new TsplImageRequest();
             $tsplReq->sn          = $req->sn;
             $tsplReq->dpi         = $dpi;
@@ -809,8 +839,10 @@ class KuaimaiClient
             return ResponseEnvelope::error($e->getMessage());
         }
         try {
-            $images = PdfUtils::convertPdfsToImage($req->filePath, $dpi);
-            $results = [];
+            $images = PdfUtils::convertPdfsToImage($req->filePath, $this->resolvePdfRenderDpi($dpi));
+            $results    = [];
+            $allSuccess = true;
+            $firstError = null;
             foreach ($images as $img) {
                 $tsplReq              = new TsplImageRequest();
                 $tsplReq->sn          = $req->sn;
@@ -818,10 +850,23 @@ class KuaimaiClient
                 $tsplReq->bufferedImage = $img;
                 $tsplReq->setWidth    = $req->width;
                 $tsplReq->setHeight   = $req->height;
-                $results[] = $this->tsplImageDirectPrint($tsplReq);
+                $pageResp = $this->tsplImageDirectPrint($tsplReq);
+                if (!$pageResp->status) {
+                    $allSuccess = false;
+                    $firstError ??= $pageResp;
+                }
+                $results[] = $pageResp;
             }
             $resp         = new ResponseEnvelope();
-            $resp->status = true;
+            $resp->status = $allSuccess;
+            if (!$allSuccess && $firstError !== null) {
+                $resp->code    = $firstError->code;
+                $resp->message = $firstError->message;
+            } elseif (!empty($results)) {
+                $last          = $results[count($results) - 1];
+                $resp->code    = $last->code;
+                $resp->message = $last->message;
+            }
             $resp->data   = array_map(fn($r) => $r->toArray(), $results);
             return $resp;
         } catch (\Throwable $e) {
@@ -952,6 +997,15 @@ class KuaimaiClient
             return $dpi;
         }
         throw new \InvalidArgumentException('dpi仅支持203或300');
+    }
+
+    /**
+     * 300dpi TSPL 按 12 dots/mm 生成最终点阵（等价 304.8 DPI）；
+     * 直接按该分辨率光栅化 PDF，避免与 300 DPI 之间产生 ~1.6% 二次重采样失真。
+     */
+    private function resolvePdfRenderDpi(int $dpi): int|float
+    {
+        return $dpi === self::DPI_300 ? self::DOTS_PER_MM_300 * 25.4 : $dpi;
     }
 
     private function imageToBmpBytes(\GdImage $img): string

@@ -1,8 +1,8 @@
 <?php return array(
     'root' => array(
         'name' => 'kuaimai/php-kuaimai-core',
-        'pretty_version' => '1.3.5',
-        'version' => '1.3.5.0',
+        'pretty_version' => '1.3.6',
+        'version' => '1.3.6.0',
         'reference' => null,
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
@@ -29,8 +29,8 @@
             'dev_requirement' => false,
         ),
         'kuaimai/php-kuaimai-core' => array(
-            'pretty_version' => '1.3.5',
-            'version' => '1.3.5.0',
+            'pretty_version' => '1.3.6',
+            'version' => '1.3.6.0',
             'reference' => null,
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',

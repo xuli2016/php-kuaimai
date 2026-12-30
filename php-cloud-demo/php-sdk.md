@@ -311,6 +311,8 @@ $resp = $client->getAcsResponse($tsplTplReq);
 | imei | String | 否 | KM360C 设备的 IMEI |
 | printTimes | Number | 否 | 打印份数，默认1 |
 
+> `image=true` 且 `dpi=300` 时，单张打印直接返回服务端原始响应结构（与 `203` 一致）；批量多张打印会先完成全部本地渲染与 300KB 校验后再逐张下发，返回的 `data` 为每张响应组成的数组（若中途某张下发失败，外层 `status` 为 `false`，`data` 保留截至失败点的明细响应）。
+
 本地渲染支持文本元素的 `"fontWeight":"bold"` 加粗，也支持 `bolder` 和大于等于 600 的数字字重（包括数字字符串）。SDK 优先使用当前字体的粗体文件；没有粗体文件时自动模拟加粗。203 和 300 DPI 均支持，并按加粗后的文字宽度处理换行和对齐。
 
 本地文字还支持以下模板样式，与 Java TSPL 渲染使用相同的字段：
@@ -366,7 +368,7 @@ Barcode=yes
 
 如果 `"FreeType Support":false` 或 `imagettftext=no`，请安装支持 FreeType 的 `php-gd` 版本，并重启 PHP-FPM、Web 服务或容器。
 
-如果文字为空白，请继续检查中文字体：
+如果文字为空白或中文乱码，SDK 已内置开源中文字体 `resources/fonts/wqy-microhei.ttc`（文泉驿微米黑，Apache 2.0 协议），Linux / Docker 环境下无需额外安装系统字体即可正常渲染中文。如需优先使用其他字体（如微软雅黑、宋体、楷体），可安装系统字体或通过 `KUAIMAI_FONT_DIRS` 指定字体目录：
 
 ```bash
 fc-list :lang=zh | head -20

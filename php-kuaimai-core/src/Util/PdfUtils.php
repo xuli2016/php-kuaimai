@@ -15,7 +15,7 @@ class PdfUtils
     /**
      * 将 PDF 第一页转换为 GdImage（对应 Java convertPdfToImage）
      */
-    public static function convertPdfToImage(string $filePath, int $dpi = 203): \GdImage
+    public static function convertPdfToImage(string $filePath, int|float $dpi = 203): \GdImage
     {
         $images = self::convertPdfsToImage($filePath, $dpi, 1);
         if (empty($images)) {
@@ -27,12 +27,12 @@ class PdfUtils
     /**
      * 将 PDF 所有页转换为 GdImage 数组（对应 Java convertPdfsToImage）
      *
-     * @param string $filePath PDF 文件路径
-     * @param int    $dpi      渲染 DPI（203 或 300）
-     * @param int    $maxPages 最大页数，0=不限制
+     * @param string    $filePath PDF 文件路径
+     * @param int|float $dpi      渲染 DPI（如 203、300 或 304.8）
+     * @param int       $maxPages 最大页数，0=不限制
      * @return \GdImage[]
      */
-    public static function convertPdfsToImage(string $filePath, int $dpi = 203, int $maxPages = 0): array
+    public static function convertPdfsToImage(string $filePath, int|float $dpi = 203, int $maxPages = 0): array
     {
         if (!file_exists($filePath)) {
             throw new \RuntimeException('PDF 文件不存在: ' . $filePath);
@@ -49,10 +49,10 @@ class PdfUtils
     // Imagick 后端
     // -------------------------------------------------------------------------
 
-    private static function convertWithImagick(string $filePath, int $dpi, int $maxPages): array
+    private static function convertWithImagick(string $filePath, int|float $dpi, int $maxPages): array
     {
         $imagick = new \Imagick();
-        $imagick->setResolution($dpi, $dpi);
+        $imagick->setResolution((float)$dpi, (float)$dpi);
         $imagick->readImage($filePath);
 
         $images    = [];
@@ -83,7 +83,7 @@ class PdfUtils
     // Ghostscript 后端
     // -------------------------------------------------------------------------
 
-    private static function convertWithGhostscript(string $filePath, int $dpi, int $maxPages): array
+    private static function convertWithGhostscript(string $filePath, int|float $dpi, int $maxPages): array
     {
         $gsPath = self::findGhostscript();
         if ($gsPath === null) {
@@ -109,7 +109,7 @@ class PdfUtils
             // 直接传递参数，避免 Windows shell 破坏空格路径及 %03d 输出占位符。
             $command = [
                 $gsPath, '-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=png16m',
-                '-r' . $dpi, '-dFirstPage=1',
+                '-r' . self::formatDpi($dpi), '-dFirstPage=1',
             ];
             if ($maxPages > 0) {
                 $command[] = '-dLastPage=' . $maxPages;
@@ -144,6 +144,11 @@ class PdfUtils
             }
             @rmdir($tmpDir);
         }
+    }
+
+    private static function formatDpi(int|float $dpi): string
+    {
+        return rtrim(rtrim(sprintf('%.4F', (float)$dpi), '0'), '.');
     }
 
     /** @param string[] $command */
